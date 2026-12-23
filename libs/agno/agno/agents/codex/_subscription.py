@@ -272,6 +272,8 @@ async def _database_lock(db: Any, agent_id: str) -> Optional[Callable[[], Awaita
 
     Returns how to release it, or None when another process holds it. The lock belongs to one
     connection, held until release, so a process that dies gives it up.
+
+    If acquisition fails, discard the connection because the server may have already granted the lock.
     """
     from sqlalchemy import text
 
@@ -285,7 +287,10 @@ async def _database_lock(db: Any, agent_id: str) -> Optional[Callable[[], Awaita
             # The lock outlives the transaction; do not leave one open for the length of a run.
             await connection.commit()
         except BaseException:
-            await connection.close()
+            try:
+                await connection.invalidate()
+            finally:
+                await connection.close()
             raise
         if not held:
             await connection.close()
@@ -309,7 +314,10 @@ async def _database_lock(db: Any, agent_id: str) -> Optional[Callable[[], Awaita
             if held:
                 return connection
         except BaseException:
-            connection.close()
+            try:
+                connection.invalidate()
+            finally:
+                connection.close()
             raise
         connection.close()
         return None
